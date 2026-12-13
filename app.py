@@ -201,7 +201,6 @@ def _split_long_block(block: str, limit: int) -> list[str]:
                 else:
                     if word_buf:
                         parts.append(word_buf)
-                    # Hard-slice single oversized token if needed
                     while len(word) > limit:
                         parts.append(word[:limit])
                         word = word[limit:]
@@ -416,6 +415,7 @@ def init_session_state() -> None:
         "oauth_state": str(uuid.uuid4()),
         "processed_codes": set(),
         "draft_post": "",
+        "pending_draft_update": None,
         "last_publish_results": [],
     }
     for key, val in defaults.items():
@@ -519,6 +519,11 @@ def main() -> None:
     )
     init_session_state()
 
+    # Apply any queued draft update BEFORE the text_area widget is instantiated
+    if st.session_state["pending_draft_update"] is not None:
+        st.session_state["draft_post"] = st.session_state["pending_draft_update"]
+        st.session_state["pending_draft_update"] = None
+
     groq_api_key = get_config("GROQ_API_KEY")
     client_id = get_config("LINKEDIN_CLIENT_ID")
     client_secret = get_config("LINKEDIN_CLIENT_SECRET")
@@ -550,6 +555,7 @@ def main() -> None:
                 formatted_post = format_for_linkedin(raw_post)
                 st.session_state["draft_post"] = formatted_post
                 st.session_state["last_publish_results"] = []
+                st.rerun()
 
     # Editable Draft + Live Character Counter + Publishing
     draft_value = st.text_area(
@@ -579,9 +585,11 @@ def main() -> None:
         if not is_connected:
             st.error('Please click **"Connect LinkedIn (Sign in with Google)"** above before publishing.')
         else:
-            # Re-run LinkedIn formatter right before publishing to catch any manual Markdown/bullets/slashes
+            # Format locally without mutating `draft_post` after widget instantiation
             final_formatted = format_for_linkedin(draft_value)
-            st.session_state["draft_post"] = final_formatted
+            if final_formatted != draft_value:
+                st.session_state["pending_draft_update"] = final_formatted
+
             chunks = split_into_linkedin_chunks(final_formatted, max_chars=DEFAULT_CHUNK_LIMIT)
 
             results: list[dict[str, Any]] = []
